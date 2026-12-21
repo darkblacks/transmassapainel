@@ -68,7 +68,7 @@ export default function EmailReportsPage({ onBack }: { onBack: () => void }) {
           <div>
             <span>TRANSMASSA · TORRE DE CONTROLE</span>
             <h1>Manifestos e e-mails</h1>
-            <p>Manifestos abertos para fechar, baixa de entregas e e-mails automáticos das {status?.settings.times.join(' e ') || '08:30 e 12:00'}.</p>
+            <p>Manifestos abertos para fechar, baixa de distribuição e e-mails automáticos das {status?.settings.times.join(' e ') || '08:30 e 12:00'}.</p>
           </div>
         </div>
         <div className="queue-actions">
@@ -171,7 +171,7 @@ function ManifestsTab({ defaultDays, onError, onNotice }: { defaultDays: number;
             {[0, 1, 2, 3, 4, 5, 6, 7, 10, 15].map(d => <option key={d} value={d}>{d === 0 ? 'Só hoje' : `Últimos ${d} dias + hoje`}</option>)}
           </select>
         </label>
-        <label className="email-check"><input type="checkbox" checked={onlyDeliveries} onChange={e => setOnlyDeliveries(e.target.checked)}/> Só entregas</label>
+        <label className="email-check"><input type="checkbox" checked={onlyDeliveries} onChange={e => setOnlyDeliveries(e.target.checked)}/> Só distribuição</label>
         <label className="email-check"><input type="checkbox" checked={onlyOlder} onChange={e => setOnlyOlder(e.target.checked)}/> Só dias anteriores</label>
         <label className="queue-search"><Search/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Manifesto, placa, motorista ou destino"/></label>
         <button className="queue-print" onClick={() => void load()} disabled={loading}><RefreshCw className={loading ? 'spin' : ''}/> Atualizar</button>
@@ -182,7 +182,7 @@ function ManifestsTab({ defaultDays, onError, onNotice }: { defaultDays: number;
           <div><span>Abertos</span><strong>{data.totals.open}</strong><small>desde {brDate(data.fromDate)}</small></div>
           <div className="ok"><span>De hoje</span><strong>{data.totals.today}</strong></div>
           <div className="warn"><span>Dias anteriores (fechar)</span><strong>{data.totals.older}</strong></div>
-          <div className="info"><span>De entrega (podem ter baixa)</span><strong>{data.totals.deliveries}</strong></div>
+          <div className="info"><span>Distribuição/Lotação (podem ter baixa)</span><strong>{data.totals.deliveries}</strong></div>
         </div>
       )}
 

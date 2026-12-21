@@ -79,7 +79,7 @@ export default function ExpandedRow({ vehicle }: Props) {
 
   async function giveClosure(manifest: ManifestSummary) {
     const id = Number(manifest.id)
-    const note = window.prompt(`Dar baixa no manifesto #${manifest.numero || id} (entrega)?\nEle sai do painel e dos e-mails. Lembre de fechar também no ESL.\n\nObservação (opcional):`, '')
+    const note = window.prompt(`Dar baixa no manifesto #${manifest.numero || id} (distribuição)?\nEle sai do painel e dos e-mails. Lembre de fechar também no ESL.\n\nObservação (opcional):`, '')
     if (note === null) return
     setClosingId(id)
     try {
@@ -268,7 +268,7 @@ export default function ExpandedRow({ vehicle }: Props) {
                   <div className="service-closure-bar">
                     {closed[id]
                       ? <span>{closed[id]}</span>
-                      : <button onClick={() => void giveClosure(manifest)} disabled={closingId === id}><CheckCircle2 size={15}/> {closingId === id ? 'Salvando...' : 'Dar baixa (entrega)'}</button>}
+                      : <button onClick={() => void giveClosure(manifest)} disabled={closingId === id}><CheckCircle2 size={15}/> {closingId === id ? 'Salvando...' : 'Dar baixa (distribuição)'}</button>}
                   </div>
                 )}
                 {open && (
