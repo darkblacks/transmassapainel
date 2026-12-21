@@ -1083,3 +1083,5 @@ body{min-width:1024px}
 .email-warn{margin:8px 0 0;color:#a15c00;font-weight:700}
 .email-form select{border:1px solid #e4e4eb;background:#fff;border-radius:10px;padding:9px 10px;font:inherit;font-weight:600;margin-top:4px}
 .email-head-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.email-recipient-actions .email-send-now{color:#0f7a43;border-color:#bfe6cf;background:#f1fbf5}
+.email-recipient-actions button:disabled{opacity:.45;cursor:not-allowed}
