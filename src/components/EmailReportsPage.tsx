@@ -1,19 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  ArrowLeft, CheckCircle2, Clock3, Eye, History, Mail, PackageCheck, Plus, RefreshCw,
+  ArrowLeft, CheckCircle2, ClipboardCheck, Clock3, Eye, History, Mail, PackageCheck, Plus, RefreshCw,
   Search, Send, ShieldAlert, Trash2, Undo2, Users, X
 } from 'lucide-react'
 import {
-  checkEmailSmtp, closeManifest, createEmailRecipient, deleteEmailRecipient, getEmailPreview,
+  checkEmailSmtp, createEmailRecipient, deleteEmailRecipient, getEmailPreview,
   getEmailReports, getManifestClosures, getOpenManifests, reopenManifest, saveEmailSettings,
   sendEmailTest, updateEmailRecipient,
   type EmailBranch, type EmailRecipient, type EmailReportsStatus, type ManifestClosure,
-  type OpenManifestRow, type OpenManifestsResponse, type BranchServiceSummary, type ServiceGroupRow,
-  getFleetMappingGroups, getFleetMappingMembers
+  type OpenManifestRow, type OpenManifestsResponse, type BranchServiceSummary, type ServiceGroupRow
 } from '../services/api'
-import type { FleetMappingGroup } from '../types'
+import ManifestRoutineTab from './ManifestRoutineTab'
+import {
+  brDate, brDateTime, cleanPlate, CloseManifestModal, errorMessage, FleetGroupSelect, useFleetGroupFilter
+} from './manifestShared'
 
-type Tab = 'manifests' | 'config' | 'preview' | 'history'
+type Tab = 'manifests' | 'routine' | 'config' | 'preview' | 'history'
 const BRANCH_OPTIONS: Array<{ code: EmailBranch; name: string }> = [
   { code: 'RJ', name: 'Rio de Janeiro' },
   { code: 'SP', name: 'São Paulo' },
@@ -21,20 +23,7 @@ const BRANCH_OPTIONS: Array<{ code: EmailBranch; name: string }> = [
 ]
 const EMPTY_RECIPIENT = { name: '', to: '', cc: '', branches: [] as EmailBranch[], enabled: true }
 
-function errorMessage(error: unknown, fallback: string) {
-  const err = error as { response?: { status?: number; data?: { message?: string | string[] } }; message?: string }
-  if (err?.response?.status === 404) return 'A rota ainda não está ativa na API. Verifique o deploy do backend.'
-  const message = err?.response?.data?.message
-  return Array.isArray(message) ? message.join(' · ') : message || err?.message || fallback
-}
-const brDate = (iso?: string | null) => iso ? iso.slice(0, 10).split('-').reverse().join('/') : '—'
-const brDateTime = (value?: string | null) => {
-  if (!value) return '—'
-  const d = new Date(value)
-  return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleString('pt-BR')
-}
 const branchLabel = (codes: string[]) => codes.length ? codes.join(', ') : 'Todas as filiais'
-const cleanPlate = (v?: string | null) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
 type ServiceKey = 'available' | 'collection' | 'distribution' | 'transfer' | 'maintenance'
 function serviceKey(service: string): ServiceKey {
   const s = service.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
@@ -108,6 +97,7 @@ export default function EmailReportsPage({ onBack }: { onBack: () => void }) {
       <main className="history-content">
         <div className="email-tabs">
           <button className={tab === 'manifests' ? 'active' : ''} onClick={() => setTab('manifests')}><PackageCheck/> Manifestos abertos</button>
+          <button className={tab === 'routine' ? 'active' : ''} onClick={() => setTab('routine')}><ClipboardCheck/> Rotina de fechamento</button>
           <button className={tab === 'config' ? 'active' : ''} onClick={() => setTab('config')}><Users/> Destinatários e horários</button>
           <button className={tab === 'preview' ? 'active' : ''} onClick={() => setTab('preview')}><Eye/> Prévia e teste</button>
           <button className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}><History/> Histórico de envios</button>
@@ -122,6 +112,7 @@ export default function EmailReportsPage({ onBack }: { onBack: () => void }) {
         {notice && <div className="email-notice"><CheckCircle2/>{notice}</div>}
 
         {tab === 'manifests' && <ManifestsTab defaultDays={status?.settings.windowDays ?? 4} onError={setError} onNotice={setNotice}/>}
+        {tab === 'routine' && <ManifestRoutineTab defaultDays={status?.settings.windowDays ?? 4} onError={setError} onNotice={setNotice}/>}
         {tab === 'config' && status && <ConfigTab status={status} busy={busy} run={run} setStatus={setStatus}/>}
         {tab === 'preview' && status && <PreviewTab status={status} busy={busy} run={run} reload={loadStatus}/>}
         {tab === 'history' && status && <HistoryTab status={status}/>}
@@ -141,27 +132,8 @@ function ManifestsTab({ defaultDays, onError, onNotice }: { defaultDays: number;
   const [closures, setClosures] = useState<ManifestClosure[]>([])
   const [loading, setLoading] = useState(false)
   const [confirm, setConfirm] = useState<OpenManifestRow | null>(null)
-  const [note, setNote] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [fleetGroups, setFleetGroups] = useState<FleetMappingGroup[]>([])
-  const [fleetGroupId, setFleetGroupId] = useState<'total' | number>(() => {
-    const saved = Number(localStorage.getItem('manifests.fleetGroup'))
-    return Number.isFinite(saved) && saved > 0 ? saved : 'total'
-  })
-  const [groupPlates, setGroupPlates] = useState<Set<string> | null>(null)
-
-  useEffect(() => {
-    getFleetMappingGroups().then(list => setFleetGroups(list.filter(g => g.id !== 'total'))).catch(() => setFleetGroups([]))
-  }, [])
-  useEffect(() => {
-    localStorage.setItem('manifests.fleetGroup', String(fleetGroupId))
-    if (fleetGroupId === 'total') { setGroupPlates(null); return }
-    let alive = true
-    getFleetMappingMembers(fleetGroupId)
-      .then(r => { if (alive) setGroupPlates(new Set(r.members.map(m => cleanPlate(m.plate)))) })
-      .catch(e => { if (alive) { setGroupPlates(null); setFleetGroupId('total'); onError(errorMessage(e, 'Não foi possível carregar as placas do grupo de frota.')) } })
-    return () => { alive = false }
-  }, [fleetGroupId, onError])
+  const fleet = useFleetGroupFilter('manifests.fleetGroup', onError)
+  const groupPlates = fleet.plates
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -187,7 +159,7 @@ function ManifestsTab({ defaultDays, onError, onNotice }: { defaultDays: number;
     )
   }, [data, branch, onlyDeliveries, onlyOlder, query, groupPlates])
 
-  const groupName = fleetGroupId === 'total' ? '' : fleetGroups.find(g => g.id === fleetGroupId)?.name || 'Grupo de frota'
+  const groupName = fleet.groupName
   const summary = useMemo(() => data ? (groupPlates ? filterSummary(data.summary, groupPlates) : data.summary) : [], [data, groupPlates])
   const totals = useMemo(() => {
     if (!data || !groupPlates) return data?.totals
@@ -200,17 +172,6 @@ function ManifestsTab({ defaultDays, onError, onNotice }: { defaultDays: number;
     }
   }, [data, groupPlates])
 
-  async function doClose() {
-    if (!confirm) return
-    setSaving(true)
-    try {
-      await closeManifest(confirm.id, note.trim())
-      onNotice(`Baixa registrada no manifesto ${confirm.numero} (${confirm.plate}). Ele sai do painel e dos próximos e-mails.`)
-      setConfirm(null); setNote('')
-      await load()
-    } catch (e) { onError(errorMessage(e, 'Não foi possível dar baixa.')) }
-    finally { setSaving(false) }
-  }
   async function undo(c: ManifestClosure) {
     if (!window.confirm(`Desfazer a baixa do manifesto ${c.manifest_number || c.manifest_id}?`)) return
     try { await reopenManifest(c.manifest_id); onNotice(`Baixa desfeita: manifesto ${c.manifest_number || c.manifest_id} voltou para o painel.`); await load() }
@@ -227,12 +188,7 @@ function ManifestsTab({ defaultDays, onError, onNotice }: { defaultDays: number;
             </button>
           ))}
         </div>
-        <label className="email-inline">Grupo
-          <select value={String(fleetGroupId)} onChange={e => setFleetGroupId(e.target.value === 'total' ? 'total' : Number(e.target.value))}>
-            <option value="total">Toda a frota</option>
-            {fleetGroups.map(g => <option key={String(g.id)} value={String(g.id)}>{g.name}{g.member_count != null ? ` (${g.member_count})` : ''}</option>)}
-          </select>
-        </label>
+        <FleetGroupSelect groups={fleet.groups} value={fleet.groupId} onChange={fleet.setGroupId}/>
         <label className="email-inline">Período
           <select value={days} onChange={e => setDays(Number(e.target.value))}>
             {[0, 1, 2, 3, 4, 5, 6, 7, 10, 15].map(d => <option key={d} value={d}>{d === 0 ? 'Só hoje' : `Últimos ${d} dias + hoje`}</option>)}
@@ -298,7 +254,7 @@ function ManifestsTab({ defaultDays, onError, onNotice }: { defaultDays: number;
             <span>{m.driver || '—'}</span>
             <span className="dest">{m.destination || '—'}</span>
             <span>{m.closable
-              ? <button className="email-close-btn" onClick={() => { setConfirm(m); setNote('') }}><CheckCircle2/> Dar baixa</button>
+              ? <button className="email-close-btn" onClick={() => setConfirm(m)}><CheckCircle2/> Dar baixa</button>
               : <small className="muted">—</small>}</span>
           </div>
         ))}
@@ -320,18 +276,16 @@ function ManifestsTab({ defaultDays, onError, onNotice }: { defaultDays: number;
       </section>
 
       {confirm && (
-        <div className="queue-modal-backdrop" onClick={() => !saving && setConfirm(null)}>
-          <form className="queue-modal" onClick={e => e.stopPropagation()} onSubmit={e => { e.preventDefault(); void doClose() }}>
-            <div className="queue-modal-heading"><h2>Dar baixa no manifesto {confirm.numero}</h2><button type="button" onClick={() => setConfirm(null)}><X/></button></div>
-            <p>{confirm.plate} · {confirm.driver || 'sem motorista'} · {confirm.deliveries} entrega(s) · {confirm.status} desde {brDate(confirm.date)}.</p>
-            <p>O manifesto sai da operação ativa do painel e dos próximos e-mails. Lembre de fechar também no ESL.</p>
-            <label>Observação (opcional)<textarea value={note} onChange={e => setNote(e.target.value)} maxLength={500} placeholder="Ex.: entregas concluídas, canhotos recebidos"/></label>
-            <div className="queue-modal-actions">
-              <button type="button" onClick={() => setConfirm(null)} disabled={saving}>Cancelar</button>
-              <button type="submit" disabled={saving}>{saving ? 'Salvando...' : 'Confirmar baixa'}</button>
-            </div>
-          </form>
-        </div>
+        <CloseManifestModal
+          manifest={confirm}
+          onCancel={() => setConfirm(null)}
+          onError={onError}
+          onDone={async m => {
+            onNotice(`Baixa registrada no manifesto ${m.numero} (${m.plate}). Ele sai do painel e dos próximos e-mails.`)
+            setConfirm(null)
+            await load()
+          }}
+        />
       )}
     </>
   )
