@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronUp,
   Filter,
+  Mail,
   LogOut,
   MapPin,
   PackageCheck,
@@ -25,6 +26,7 @@ import StatusBadge from './components/StatusBadge'
 import TypeMultiSelect from './components/TypeMultiSelect'
 import ExpandedRow from './components/ExpandedRow'
 import DriverQueuePage from './components/DriverQueuePage'
+import EmailReportsPage from './components/EmailReportsPage'
 import { IntegrationHealthPage, IntegrationStatusBanner } from './components/EslHealth'
 import { getFleetMappingGroups, getFleetMappingMembers, getOverview, me, TOKEN_KEY } from './services/api'
 import type { FleetMappingGroup, FleetMappingMember, OperationalStatus, Overview, Ownership, Session, Vehicle } from './types'
@@ -178,6 +180,7 @@ function BranchOverview({
   onGroups,
   onIntegrations,
   onQueue,
+  onEmails,
   onLogout
 }: {
   session: Session
@@ -192,6 +195,7 @@ function BranchOverview({
   onGroups: () => void
   onIntegrations: () => void
   onQueue: () => void
+  onEmails: () => void
   onLogout: () => void
 }) {
   const branchRows = useMemo(() => {
@@ -258,6 +262,7 @@ function BranchOverview({
           <div className="branch-actions">
             <button onClick={onGroups}><Settings2/>Mapeamento</button>
             <button onClick={onQueue}><Truck/>Fila de motoristas</button>
+            <button onClick={onEmails}><Mail/>Manifestos e e-mails</button>
             <button onClick={onIntegrations}><Activity/>Integrações</button>
             <button onClick={onRefresh}><RefreshCw className={loading ? 'spin' : ''}/>Atualizar</button>
             <button onClick={onLogout}><LogOut/>Sair</button>
@@ -385,7 +390,7 @@ function Panel({
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(1)
   const [openPlate, setOpenPlate] = useState<string | null>(null)
-  const [view, setView] = useState<'branches' | 'panel' | 'groups' | 'integrations' | 'queue'>('branches')
+  const [view, setView] = useState<'branches' | 'panel' | 'groups' | 'integrations' | 'queue' | 'emails'>('branches')
   const [viewBeforeIntegrations, setViewBeforeIntegrations] = useState<'branches' | 'panel'>('branches')
   const [mappingGroups, setMappingGroups] = useState<FleetMappingGroup[]>([])
   const [mappingMembers, setMappingMembers] = useState<FleetMappingMember[]>([])
@@ -820,6 +825,7 @@ function Panel({
         }}
         onGroups={() => setView('groups')}
         onQueue={() => { setViewBeforeIntegrations('branches'); setView('queue') }}
+        onEmails={() => { setViewBeforeIntegrations('branches'); setView('emails') }}
         onIntegrations={() => {
           setViewBeforeIntegrations('branches')
           setView('integrations')
@@ -829,6 +835,10 @@ function Panel({
     )
   }
 
+
+  if (view === 'emails') {
+    return <EmailReportsPage onBack={() => { setView(viewBeforeIntegrations); load() }}/>
+  }
 
   if (view === 'queue') {
     return <DriverQueuePage onBack={() => setView(viewBeforeIntegrations)}/>
@@ -866,6 +876,7 @@ function Panel({
           <a href="/historico-carretas" target="_blank" rel="noreferrer">Cavalos / carretas</a>
           <a href="/historico-os" target="_blank" rel="noreferrer">Histórico OS</a>
           <button onClick={() => { setViewBeforeIntegrations('panel'); setView('queue') }}><Truck/>Fila de motoristas</button>
+          <button onClick={() => { setViewBeforeIntegrations('panel'); setView('emails') }}><Mail/>Manifestos e e-mails</button>
           <button onClick={() => { setViewBeforeIntegrations('panel'); setView('integrations') }}><Activity/>Integrações</button>
           <button onClick={() => setView('groups')}><Settings2/>Grupos de frota</button>
           <button onClick={() => load()}><RefreshCw className={loading ? 'spin' : ''}/>Atualizar</button>

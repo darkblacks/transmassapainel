@@ -654,3 +654,58 @@ export async function getEslHealthSummary(): Promise<EslHealthSummary> {
 }
 
 export default api
+
+// ---------------------------------------------------------------------------
+// E-mails de manifestos abertos + baixa de manifestos de entrega
+// ---------------------------------------------------------------------------
+export type EmailBranch = 'RJ' | 'SP' | 'RB'
+export interface EmailRecipient { id: number; name: string; to: string; cc: string[]; branches: EmailBranch[]; enabled: boolean; updatedAt?: string }
+export interface EmailSendLog {
+  id: number; kind: 'scheduled' | 'test'; recipient_id: number | null; slot_date: string | null; slot_time: string | null
+  to_list: string[]; status: string; attempts: number; error: string | null; manifests: number | null
+  requested_by: string | null; started_at: string; finished_at: string | null
+}
+export interface EmailReportsStatus {
+  smtp: { ready: boolean; host: string; port: number; from: string; fromName: string }
+  settings: { enabled: boolean; times: string[]; windowDays: number; updatedBy: string | null; updatedAt: string }
+  recipients: EmailRecipient[]
+  branches: Array<{ code: EmailBranch; name: string }>
+  history: EmailSendLog[]
+  tests: { today: number; limit: number }
+}
+export interface ServiceGroupRow {
+  vehicleType: string; total: number; available: number; collection: number; distribution: number; transfer: number; maintenance: number
+  plates: Array<{ plate: string; service: string; driver: string }>
+}
+export interface BranchServiceSummary { code: string; name: string; groups: ServiceGroupRow[]; totals: Omit<ServiceGroupRow, 'vehicleType' | 'plates'> }
+export interface OpenManifestRow {
+  id: number; numero: string; date: string | null; ageDays: number | null; plate: string; trailers: string[]
+  branch: string; branchName: string; vehicleType: string; ownership: 'OWN' | 'THIRD_PARTY'; driver: string
+  service: string; kind: string; status: string; destination: string; deliveries: number; closable: boolean
+}
+export interface OpenManifestsResponse {
+  generatedAt: string; fromDate: string; windowDays: number
+  totals: { open: number; today: number; older: number; deliveries: number }
+  summary: BranchServiceSummary[]; manifests: OpenManifestRow[]
+}
+export interface ManifestClosure { manifest_id: number; manifest_number: string | null; plate: string | null; manifest_status: string | null; note: string | null; closed_by_email: string | null; closed_at: string }
+
+export const getEmailReports = async () => (await api.get<EmailReportsStatus>('/api/email-reports')).data
+export const saveEmailSettings = async (data: Partial<{ enabled: boolean; times: string[]; windowDays: number }>) =>
+  (await api.put<EmailReportsStatus>('/api/email-reports/settings', data)).data
+export const createEmailRecipient = async (data: Omit<EmailRecipient, 'id' | 'updatedAt'>) =>
+  (await api.post<EmailReportsStatus>('/api/email-reports/recipients', data)).data
+export const updateEmailRecipient = async (id: number, data: Partial<Omit<EmailRecipient, 'id' | 'updatedAt'>>) =>
+  (await api.put<EmailReportsStatus>(`/api/email-reports/recipients/${id}`, data)).data
+export const deleteEmailRecipient = async (id: number) =>
+  (await api.delete<EmailReportsStatus>(`/api/email-reports/recipients/${id}`)).data
+export const checkEmailSmtp = async () => (await api.post('/api/email-reports/smtp-check')).data
+export const sendEmailTest = async (data: { to: string[]; recipientId?: number; branches?: string[] }) =>
+  (await api.post<{ ok: boolean; to: string[]; manifests: number; subject: string }>('/api/email-reports/test', data, { timeout: 120000 })).data
+export const getEmailPreview = async (branches: string[]) =>
+  (await api.get<{ subject: string; html: string }>('/api/email-reports/preview', { params: { branches: branches.join(',') }, timeout: 60000 })).data
+export const getOpenManifests = async (branches: string[], days?: number) =>
+  (await api.get<OpenManifestsResponse>('/api/email-reports/open-manifests', { params: { branches: branches.join(','), days: days ?? '' }, timeout: 60000 })).data
+export const getManifestClosures = async () => (await api.get<{ items: ManifestClosure[] }>('/api/manifest-closures')).data.items
+export const closeManifest = async (id: number, note?: string) => (await api.post(`/api/manifest-closures/${id}`, { note: note || undefined })).data
+export const reopenManifest = async (id: number) => (await api.delete(`/api/manifest-closures/${id}`)).data

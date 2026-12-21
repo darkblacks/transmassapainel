@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, ChevronDown, ChevronUp, FileText, Wrench } from 'lucide-react'
-import { getMaintenanceDetail, getManifestDetail } from '../services/api'
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, FileText, Wrench } from 'lucide-react'
+import { closeManifest, getMaintenanceDetail, getManifestDetail } from '../services/api'
 import type { MaintenanceDetail, ManifestDetail, ManifestSummary, Vehicle } from '../types'
 
 interface Props {
@@ -74,6 +74,21 @@ export default function ExpandedRow({ vehicle }: Props) {
   const [details, setDetails] = useState<Record<number, ManifestDetail>>({})
   const [loadingId, setLoadingId] = useState<number | null>(null)
   const [manifestError, setManifestError] = useState<Record<number, string>>({})
+  const [closed, setClosed] = useState<Record<number, string>>({})
+  const [closingId, setClosingId] = useState<number | null>(null)
+
+  async function giveClosure(manifest: ManifestSummary) {
+    const id = Number(manifest.id)
+    const note = window.prompt(`Dar baixa no manifesto #${manifest.numero || id} (entrega)?\nEle sai do painel e dos e-mails. Lembre de fechar também no ESL.\n\nObservação (opcional):`, '')
+    if (note === null) return
+    setClosingId(id)
+    try {
+      await closeManifest(id, note.trim())
+      setClosed(prev => ({ ...prev, [id]: 'Baixa registrada. Some do painel na próxima atualização.' }))
+    } catch (err: any) {
+      setClosed(prev => ({ ...prev, [id]: err?.response?.data?.message || err?.message || 'Não foi possível dar baixa.' }))
+    } finally { setClosingId(null) }
+  }
   const services = useMemo<ManifestSummary[]>(() => {
     if (vehicle.activeManifests?.length) return vehicle.activeManifests
     return vehicle.manifest ? [vehicle.manifest] : []
@@ -249,6 +264,13 @@ export default function ExpandedRow({ vehicle }: Props) {
                   </div>
                   <span className="service-expand-icon">{open ? <ChevronUp size={17}/> : <ChevronDown size={17}/>}</span>
                 </button>
+                {Number(manifest.entregas || 0) > 0 && (
+                  <div className="service-closure-bar">
+                    {closed[id]
+                      ? <span>{closed[id]}</span>
+                      : <button onClick={() => void giveClosure(manifest)} disabled={closingId === id}><CheckCircle2 size={15}/> {closingId === id ? 'Salvando...' : 'Dar baixa (entrega)'}</button>}
+                  </div>
+                )}
                 {open && (
                   <div className="service-manifest-detail">
                     {loadingId === id && <div className="expand-loading">Carregando notas e entregas...</div>}
