@@ -8,8 +8,10 @@ import {
   getEmailReports, getManifestClosures, getOpenManifests, reopenManifest, saveEmailSettings,
   sendEmailTest, updateEmailRecipient,
   type EmailBranch, type EmailRecipient, type EmailReportsStatus, type ManifestClosure,
-  type OpenManifestRow, type OpenManifestsResponse
+  type OpenManifestRow, type OpenManifestsResponse, type BranchServiceSummary, type ServiceGroupRow,
+  getFleetMappingGroups, getFleetMappingMembers
 } from '../services/api'
+import type { FleetMappingGroup } from '../types'
 
 type Tab = 'manifests' | 'config' | 'preview' | 'history'
 const BRANCH_OPTIONS: Array<{ code: EmailBranch; name: string }> = [
@@ -32,6 +34,32 @@ const brDateTime = (value?: string | null) => {
   return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleString('pt-BR')
 }
 const branchLabel = (codes: string[]) => codes.length ? codes.join(', ') : 'Todas as filiais'
+const cleanPlate = (v?: string | null) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+type ServiceKey = 'available' | 'collection' | 'distribution' | 'transfer' | 'maintenance'
+function serviceKey(service: string): ServiceKey {
+  const s = service.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  if (s.includes('manut')) return 'maintenance'
+  if (s.includes('distrib') || s.includes('lota') || s.includes('entrega')) return 'distribution'
+  if (s.includes('transf')) return 'transfer'
+  if (s.includes('colet')) return 'collection'
+  return 'available'
+}
+/** Recalcula o resumo por filial mantendo só as placas do grupo de frota escolhido. */
+function filterSummary(summary: BranchServiceSummary[], plates: Set<string>): BranchServiceSummary[] {
+  return summary.map(b => {
+    const groups: ServiceGroupRow[] = b.groups.map(g => {
+      const kept = g.plates.filter(p => plates.has(cleanPlate(p.plate)))
+      const row: ServiceGroupRow = { vehicleType: g.vehicleType, total: kept.length, available: 0, collection: 0, distribution: 0, transfer: 0, maintenance: 0, plates: kept }
+      kept.forEach(p => { row[serviceKey(p.service)] += 1 })
+      return row
+    }).filter(g => g.total > 0)
+    const totals = groups.reduce((t, g) => ({
+      total: t.total + g.total, available: t.available + g.available, collection: t.collection + g.collection,
+      distribution: t.distribution + g.distribution, transfer: t.transfer + g.transfer, maintenance: t.maintenance + g.maintenance
+    }), { total: 0, available: 0, collection: 0, distribution: 0, transfer: 0, maintenance: 0 })
+    return { ...b, groups, totals }
+  })
+}
 const statusText: Record<string, string> = {
   sent: 'Enviado', sending: 'Enviando', retry: 'Nova tentativa', failed: 'Falhou', uncertain: 'Incerto (conferir)'
 }
@@ -115,6 +143,25 @@ function ManifestsTab({ defaultDays, onError, onNotice }: { defaultDays: number;
   const [confirm, setConfirm] = useState<OpenManifestRow | null>(null)
   const [note, setNote] = useState('')
   const [saving, setSaving] = useState(false)
+  const [fleetGroups, setFleetGroups] = useState<FleetMappingGroup[]>([])
+  const [fleetGroupId, setFleetGroupId] = useState<'total' | number>(() => {
+    const saved = Number(localStorage.getItem('manifests.fleetGroup'))
+    return Number.isFinite(saved) && saved > 0 ? saved : 'total'
+  })
+  const [groupPlates, setGroupPlates] = useState<Set<string> | null>(null)
+
+  useEffect(() => {
+    getFleetMappingGroups().then(list => setFleetGroups(list.filter(g => g.id !== 'total'))).catch(() => setFleetGroups([]))
+  }, [])
+  useEffect(() => {
+    localStorage.setItem('manifests.fleetGroup', String(fleetGroupId))
+    if (fleetGroupId === 'total') { setGroupPlates(null); return }
+    let alive = true
+    getFleetMappingMembers(fleetGroupId)
+      .then(r => { if (alive) setGroupPlates(new Set(r.members.map(m => cleanPlate(m.plate)))) })
+      .catch(e => { if (alive) { setGroupPlates(null); setFleetGroupId('total'); onError(errorMessage(e, 'Não foi possível carregar as placas do grupo de frota.')) } })
+    return () => { alive = false }
+  }, [fleetGroupId, onError])
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -132,12 +179,26 @@ function ManifestsTab({ defaultDays, onError, onNotice }: { defaultDays: number;
   const rows = useMemo(() => {
     const q = query.trim().toLocaleLowerCase('pt-BR')
     return (data?.manifests || []).filter(m =>
+      (!groupPlates || groupPlates.has(cleanPlate(m.plate))) &&
       (branch !== 'SEM' || m.branch === 'SEM') &&
       (!onlyDeliveries || m.closable) &&
       (!onlyOlder || (m.ageDays ?? 0) > 0) &&
       (!q || `${m.numero} ${m.plate} ${m.driver} ${m.destination} ${m.trailers.join(' ')}`.toLocaleLowerCase('pt-BR').includes(q))
     )
-  }, [data, branch, onlyDeliveries, onlyOlder, query])
+  }, [data, branch, onlyDeliveries, onlyOlder, query, groupPlates])
+
+  const groupName = fleetGroupId === 'total' ? '' : fleetGroups.find(g => g.id === fleetGroupId)?.name || 'Grupo de frota'
+  const summary = useMemo(() => data ? (groupPlates ? filterSummary(data.summary, groupPlates) : data.summary) : [], [data, groupPlates])
+  const totals = useMemo(() => {
+    if (!data || !groupPlates) return data?.totals
+    const list = data.manifests.filter(m => groupPlates.has(cleanPlate(m.plate)))
+    return {
+      open: list.length,
+      today: list.filter(m => (m.ageDays ?? 0) <= 0).length,
+      older: list.filter(m => (m.ageDays ?? 0) > 0).length,
+      deliveries: list.filter(m => m.closable).length
+    }
+  }, [data, groupPlates])
 
   async function doClose() {
     if (!confirm) return
@@ -166,6 +227,12 @@ function ManifestsTab({ defaultDays, onError, onNotice }: { defaultDays: number;
             </button>
           ))}
         </div>
+        <label className="email-inline">Grupo
+          <select value={String(fleetGroupId)} onChange={e => setFleetGroupId(e.target.value === 'total' ? 'total' : Number(e.target.value))}>
+            <option value="total">Toda a frota</option>
+            {fleetGroups.map(g => <option key={String(g.id)} value={String(g.id)}>{g.name}{g.member_count != null ? ` (${g.member_count})` : ''}</option>)}
+          </select>
+        </label>
         <label className="email-inline">Período
           <select value={days} onChange={e => setDays(Number(e.target.value))}>
             {[0, 1, 2, 3, 4, 5, 6, 7, 10, 15].map(d => <option key={d} value={d}>{d === 0 ? 'Só hoje' : `Últimos ${d} dias + hoje`}</option>)}
@@ -177,23 +244,24 @@ function ManifestsTab({ defaultDays, onError, onNotice }: { defaultDays: number;
         <button className="queue-print" onClick={() => void load()} disabled={loading}><RefreshCw className={loading ? 'spin' : ''}/> Atualizar</button>
       </div>
 
-      {data && (
+      {data && totals && (
         <div className="email-kpis">
-          <div><span>Abertos</span><strong>{data.totals.open}</strong><small>desde {brDate(data.fromDate)}</small></div>
-          <div className="ok"><span>De hoje</span><strong>{data.totals.today}</strong></div>
-          <div className="warn"><span>Dias anteriores (fechar)</span><strong>{data.totals.older}</strong></div>
-          <div className="info"><span>Distribuição/Lotação (podem ter baixa)</span><strong>{data.totals.deliveries}</strong></div>
+          <div><span>Abertos</span><strong>{totals.open}</strong><small>desde {brDate(data.fromDate)}{groupName ? ` · ${groupName}` : ''}</small></div>
+          <div className="ok"><span>De hoje</span><strong>{totals.today}</strong></div>
+          <div className="warn"><span>Dias anteriores (fechar)</span><strong>{totals.older}</strong></div>
+          <div className="info"><span>Distribuição/Lotação (podem ter baixa)</span><strong>{totals.deliveries}</strong></div>
         </div>
       )}
 
       {data && branch !== 'SEM' && (
         <section className="email-groups">
-          {data.summary.map(b => (
+          {summary.map(b => (
             <article key={b.code} className="email-group-card">
-              <header><strong>{b.code} · {b.name}</strong><span>{b.totals.total} veículos próprios</span></header>
+              <header><strong>{b.code} · {b.name}</strong><span>{b.totals.total} veículos próprios{groupName ? ` · ${groupName}` : ''}</span></header>
               <table>
                 <thead><tr><th>Grupo</th><th>Total</th><th>Disp.</th><th>Coleta</th><th>Distrib./Lot.</th><th>Transf.</th><th>Manut.</th></tr></thead>
                 <tbody>
+                  {b.groups.length === 0 && <tr><td colSpan={7} className="zero">Nenhuma placa deste grupo nesta filial.</td></tr>}
                   {b.groups.map(g => (
                     <tr key={g.vehicleType} title={g.plates.map(p => `${p.plate}: ${p.service}`).join('\n')}>
                       <td>{g.vehicleType}</td><td><b>{g.total}</b></td>
