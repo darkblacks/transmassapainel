@@ -354,6 +354,16 @@ function ConfigTab({ status, busy, run, setStatus }: { status: EmailReportsStatu
     const next = await run(() => updateEmailRecipient(r.id, { enabled: !r.enabled }), r.enabled ? `"${r.name}" pausada.` : `"${r.name}" ativada.`)
     if (next) setStatus(next)
   }
+  /** Manda agora o mesmo conteúdo da lista para os e-mails dela (usa o envio de teste: assunto com [TESTE]). */
+  async function sendNow(r: EmailRecipient) {
+    const to = [r.to, ...r.cc]
+    if (!window.confirm(`Enviar agora o e-mail da lista "${r.name}" para:\n\n${to.join('\n')}\n\nO assunto vai com [TESTE] e não conta como envio do horário.`)) return
+    const result = await run(() => sendEmailTest({ to, recipientId: r.id }))
+    if (result) {
+      const next = await run(getEmailReports, `E-mail da lista "${r.name}" enviado para ${result.to.join(', ')} com ${result.manifests} manifestos. Confira a caixa de entrada (e o spam).`)
+      if (next) setStatus(next)
+    }
+  }
   async function remove(r: EmailRecipient) {
     if (!window.confirm(`Excluir a lista "${r.name}"?`)) return
     const next = await run(() => deleteEmailRecipient(r.id), 'Lista excluída.')
@@ -418,6 +428,13 @@ function ConfigTab({ status, busy, run, setStatus }: { status: EmailReportsStatu
             <div><small>Para</small><span>{r.to}</span></div>
             <div><small>Cópia</small><span>{r.cc.length ? r.cc.join(', ') : '—'}</span></div>
             <div className="email-recipient-actions">
+              <button className="email-send-now" onClick={() => void sendNow(r)}
+                disabled={busy || !status.smtp.ready || r.cc.length + 1 > 5 || status.tests.today >= status.tests.limit}
+                title={r.cc.length + 1 > 5 ? 'O envio imediato aceita até 5 e-mails. Use Prévia e teste com alguns deles.'
+                  : status.tests.today >= status.tests.limit ? `Limite de ${status.tests.limit} envios de teste por dia atingido.`
+                  : `Manda agora para ${[r.to, ...r.cc].join(', ')} (assunto com [TESTE]). Testes hoje: ${status.tests.today}/${status.tests.limit}.`}>
+                <Send/> Enviar agora
+              </button>
               <button onClick={() => void toggleRecipient(r)} disabled={busy}>{r.enabled ? 'Pausar' : 'Ativar'}</button>
               <button onClick={() => edit(r)}>Editar</button>
               <button className="danger" onClick={() => void remove(r)} disabled={busy}><Trash2/></button>
