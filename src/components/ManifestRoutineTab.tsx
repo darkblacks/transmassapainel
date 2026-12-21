@@ -68,13 +68,13 @@ export default function ManifestRoutineTab({ defaultDays, onError, onNotice }: {
     setLoading(true)
     try {
       const [report, list] = await Promise.all([
-        getOpenManifests(branch === 'ALL' || branch === 'SEM' ? [] : [branch], days),
+        getOpenManifests(branch === 'ALL' || branch === 'SEM' ? [] : [branch], days, fleet.groupId),
         getManifestClosures()
       ])
       setData(report); setClosures(list)
     } catch (e) { onError(errorMessage(e, 'Não foi possível carregar os manifestos abertos.')) }
     finally { setLoading(false) }
-  }, [branch, days, onError])
+  }, [branch, days, onError, fleet.groupId])
   useEffect(() => { void load() }, [load])
 
   const rows = useMemo(() => {

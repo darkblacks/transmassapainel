@@ -21,7 +21,23 @@ const BRANCH_OPTIONS: Array<{ code: EmailBranch; name: string }> = [
   { code: 'SP', name: 'São Paulo' },
   { code: 'RB', name: 'Ribeirão Preto' }
 ]
-const EMPTY_RECIPIENT = { name: '', to: '', cc: '', branches: [] as EmailBranch[], enabled: true }
+const EMPTY_RECIPIENT = { name: '', to: '', cc: '', branches: [] as EmailBranch[], enabled: true, fleetGroupId: null as number | null }
+type RecipientForm = typeof EMPTY_RECIPIENT
+
+/** Grupo padrão para listas novas: o escolhido na aba Manifestos, senão o grupo do Alexandre. */
+function defaultGroupId(status: EmailReportsStatus): number | null {
+  const groups = status.fleetGroups || []
+  const fromFilter = Number(localStorage.getItem('manifests.fleetGroup'))
+  if (groups.some(g => g.id === fromFilter)) return fromFilter
+  return groups.find(g => g.isDefault)?.id ?? null
+}
+/** Filial escolhida na aba Manifestos (Todas/Sem filial = nenhuma marcada). */
+function defaultBranches(): EmailBranch[] {
+  const b = localStorage.getItem('manifests.branch')
+  return b === 'RJ' || b === 'SP' || b === 'RB' ? [b] : []
+}
+const groupLabel = (status: EmailReportsStatus, id?: number | null) =>
+  id == null ? 'Toda a frota (todas as placas)' : status.fleetGroups?.find(g => g.id === id)?.name || `Grupo ${id}`
 
 const branchLabel = (codes: string[]) => codes.length ? codes.join(', ') : 'Todas as filiais'
 type ServiceKey = 'available' | 'collection' | 'distribution' | 'transfer' | 'maintenance'
@@ -123,7 +139,8 @@ export default function EmailReportsPage({ onBack }: { onBack: () => void }) {
 
 // ---------------------------------------------------------------- Manifestos
 function ManifestsTab({ defaultDays, onError, onNotice }: { defaultDays: number; onError: (m: string) => void; onNotice: (m: string) => void }) {
-  const [branch, setBranch] = useState<'ALL' | EmailBranch | 'SEM'>('ALL')
+  const [branch, setBranch] = useState<'ALL' | EmailBranch | 'SEM'>(() => (localStorage.getItem('manifests.branch') as 'ALL' | EmailBranch | 'SEM') || 'ALL')
+  useEffect(() => { localStorage.setItem('manifests.branch', branch) }, [branch])
   const [days, setDays] = useState(defaultDays)
   const [onlyDeliveries, setOnlyDeliveries] = useState(false)
   const [onlyOlder, setOnlyOlder] = useState(false)
@@ -139,13 +156,13 @@ function ManifestsTab({ defaultDays, onError, onNotice }: { defaultDays: number;
     setLoading(true)
     try {
       const [report, list] = await Promise.all([
-        getOpenManifests(branch === 'ALL' || branch === 'SEM' ? [] : [branch], days),
+        getOpenManifests(branch === 'ALL' || branch === 'SEM' ? [] : [branch], days, fleet.groupId),
         getManifestClosures()
       ])
       setData(report); setClosures(list)
     } catch (e) { onError(errorMessage(e, 'Não foi possível carregar os manifestos abertos.')) }
     finally { setLoading(false) }
-  }, [branch, days, onError])
+  }, [branch, days, onError, fleet.groupId])
   useEffect(() => { void load() }, [load])
 
   const rows = useMemo(() => {
@@ -298,7 +315,9 @@ function ConfigTab({ status, busy, run, setStatus }: { status: EmailReportsStatu
   const [times, setTimes] = useState<string[]>(status.settings.times)
   const [windowDays, setWindowDays] = useState(status.settings.windowDays)
   const [editing, setEditing] = useState<number | 'new' | null>(null)
-  const [form, setForm] = useState(EMPTY_RECIPIENT)
+  const [form, setForm] = useState<RecipientForm>(EMPTY_RECIPIENT)
+  const groupSupport = Array.isArray(status.fleetGroups)
+  const lastSend = status.history.find(h => h.to_list?.length)
 
   useEffect(() => { setTimes(status.settings.times); setWindowDays(status.settings.windowDays) }, [status.settings])
 
@@ -309,13 +328,24 @@ function ConfigTab({ status, busy, run, setStatus }: { status: EmailReportsStatu
   }
   function edit(r?: EmailRecipient) {
     setEditing(r ? r.id : 'new')
-    setForm(r ? { name: r.name, to: r.to, cc: r.cc.join(', '), branches: r.branches, enabled: r.enabled } : EMPTY_RECIPIENT)
+    setForm(r
+      ? { name: r.name, to: r.to, cc: r.cc.join(', '), branches: r.branches, enabled: r.enabled, fleetGroupId: r.fleetGroupId ?? null }
+      : { ...EMPTY_RECIPIENT, branches: defaultBranches(), fleetGroupId: defaultGroupId(status) })
+  }
+  /** Lista nova já preenchida com os e-mails do último envio e os filtros da aba Manifestos. */
+  function fromLastSend() {
+    if (!lastSend) return
+    const [first, ...rest] = lastSend.to_list
+    const gid = defaultGroupId(status)
+    setEditing('new')
+    setForm({ ...EMPTY_RECIPIENT, name: gid != null ? `Manifestos · ${groupLabel(status, gid)}` : 'Manifestos abertos', to: first, cc: rest.join(', '), branches: defaultBranches(), fleetGroupId: gid })
   }
   async function saveRecipient() {
     const payload = {
       name: form.name.trim(), to: form.to.trim(),
       cc: form.cc.split(/[\s,;]+/).map(x => x.trim()).filter(Boolean),
-      branches: form.branches, enabled: form.enabled
+      branches: form.branches, enabled: form.enabled,
+      ...(groupSupport ? { fleetGroupId: form.fleetGroupId } : {})
     }
     const next = await run(() => editing === 'new' ? createEmailRecipient(payload) : updateEmailRecipient(Number(editing), payload), 'Lista de destinatários salva.')
     if (next) { setStatus(next); setEditing(null) }
@@ -366,13 +396,25 @@ function ConfigTab({ status, busy, run, setStatus }: { status: EmailReportsStatu
       <section className="email-card">
         <div className="history-title">
           <div><span>DESTINATÁRIOS</span><h2>Para quem o e-mail é enviado</h2></div>
-          <button className="email-new" onClick={() => edit()}><Plus/> Nova lista</button>
+          <div className="email-head-actions">
+            {lastSend && <button className="queue-print" onClick={fromLastSend} title={lastSend.to_list.join(', ')}><History/> Criar lista com o último envio</button>}
+            <button className="email-new" onClick={() => edit()}><Plus/> Nova lista</button>
+          </div>
         </div>
-        <p className="email-foot">Cada lista recebe um e-mail por horário, só com as filiais marcadas (nenhuma marcada = todas as filiais + terceiros na planilha).</p>
+        <div className="email-howto">
+          <strong>Como cada lista recebe</strong>
+          <ul>
+            <li>Um e-mail <b>todo dia</b> em cada horário acima ({status.settings.times.join(' e ')}), <b>só enquanto o envio automático estiver ligado</b> e a lista estiver ativa.</li>
+            <li><b>Grupo de frota</b>: com um grupo escolhido, o e-mail inteiro (resumo, lista e planilha) traz só as placas desse grupo. "Toda a frota" manda todas as placas, inclusive terceiros na planilha.</li>
+            <li><b>Filiais</b>: nenhuma marcada = todas as filiais.</li>
+            <li>Antes de ligar, use <b>Prévia e teste</b> e escolha a lista: o teste sai igual ao que ela vai receber.</li>
+          </ul>
+          {!groupSupport && <p className="email-warn">O backend ainda não tem o campo de grupo por lista: atualize a API para filtrar o e-mail pelo grupo.</p>}
+        </div>
         {!status.recipients.length && editing === null && <div className="queue-empty">Nenhuma lista cadastrada. Crie uma para ligar o envio.</div>}
         {status.recipients.map(r => editing === r.id ? null : (
           <div key={r.id} className={`email-recipient ${r.enabled ? '' : 'paused'}`}>
-            <div><strong>{r.name}</strong><span>{branchLabel(r.branches)}</span></div>
+            <div><strong>{r.name}</strong><span>{branchLabel(r.branches)}{groupSupport && <> · <b>{r.fleetGroupName || groupLabel(status, r.fleetGroupId)}</b></>}</span></div>
             <div><small>Para</small><span>{r.to}</span></div>
             <div><small>Cópia</small><span>{r.cc.length ? r.cc.join(', ') : '—'}</span></div>
             <div className="email-recipient-actions">
@@ -386,6 +428,14 @@ function ConfigTab({ status, busy, run, setStatus }: { status: EmailReportsStatu
           <form className="email-form" onSubmit={e => { e.preventDefault(); void saveRecipient() }}>
             <label>Nome da lista<input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="Ex.: Operação RJ" required/></label>
             <label>Para (e-mail principal)<input type="email" value={form.to} onChange={e => setForm({ ...form, to: e.target.value })} placeholder="nome@transmassa.com.br" required/></label>
+            {groupSupport && (
+              <label className="wide">Grupo de frota (quais placas entram no e-mail)
+                <select value={form.fleetGroupId ?? ''} onChange={e => setForm({ ...form, fleetGroupId: e.target.value ? Number(e.target.value) : null })}>
+                  <option value="">Toda a frota (todas as placas)</option>
+                  {status.fleetGroups!.map(g => <option key={g.id} value={g.id}>{g.name}{g.isDefault ? ' (padrão)' : ''}</option>)}
+                </select>
+              </label>
+            )}
             <label className="wide">Cópia (separe por vírgula ou linha)<textarea value={form.cc} onChange={e => setForm({ ...form, cc: e.target.value })} placeholder="a@transmassa.com.br, b@transmassa.com.br"/></label>
             <div className="wide email-branches">
               <span>Filiais</span>
@@ -411,24 +461,27 @@ function ConfigTab({ status, busy, run, setStatus }: { status: EmailReportsStatu
 
 // ---------------------------------------------------------- Prévia / teste
 function PreviewTab({ status, busy, run, reload }: { status: EmailReportsStatus; busy: boolean; run: Runner; reload: () => Promise<void> }) {
-  const [branches, setBranches] = useState<EmailBranch[]>([])
-  const [recipientId, setRecipientId] = useState<number | ''>('')
+  const [branches, setBranches] = useState<EmailBranch[]>(defaultBranches)
+  const [groupId, setGroupId] = useState<number | null>(() => defaultGroupId(status))
+  const [recipientId, setRecipientId] = useState<number | ''>(() => status.recipients.find(r => r.enabled)?.id ?? '')
+  const groupSupport = Array.isArray(status.fleetGroups)
   const [to, setTo] = useState('')
   const [preview, setPreview] = useState<{ subject: string; html: string } | null>(null)
   const [loading, setLoading] = useState(false)
 
   const selectedList = status.recipients.find(r => r.id === recipientId)
   const effectiveBranches = selectedList ? selectedList.branches : branches
+  const effectiveGroup = !groupSupport ? null : selectedList ? selectedList.fleetGroupId ?? null : groupId
 
   const loadPreview = useCallback(async () => {
     setLoading(true)
-    try { setPreview(await getEmailPreview(effectiveBranches)) } catch { setPreview(null) } finally { setLoading(false) }
-  }, [effectiveBranches.join(',')])
+    try { setPreview(await getEmailPreview(effectiveBranches, effectiveGroup)) } catch { setPreview(null) } finally { setLoading(false) }
+  }, [effectiveBranches.join(','), effectiveGroup])
   useEffect(() => { void loadPreview() }, [loadPreview])
 
   async function test() {
     const list = to.split(/[\s,;]+/).map(x => x.trim()).filter(Boolean)
-    const result = await run(() => sendEmailTest({ to: list, recipientId: recipientId || undefined, branches: effectiveBranches }))
+    const result = await run(() => sendEmailTest({ to: list, recipientId: recipientId || undefined, branches: effectiveBranches, ...(groupSupport && !selectedList ? { fleetGroupId: effectiveGroup } : {}) }))
     if (result) await run(async () => { await reload(); return true }, `Teste enviado para ${result.to.join(', ')} com ${result.manifests} manifestos. Confira a caixa de entrada (e o spam).`)
   }
 
@@ -439,9 +492,17 @@ function PreviewTab({ status, busy, run, reload }: { status: EmailReportsStatus;
         <label className="email-inline">Conteúdo igual ao da lista
           <select value={recipientId} onChange={e => setRecipientId(e.target.value ? Number(e.target.value) : '')}>
             <option value="">— escolher filiais manualmente —</option>
-            {status.recipients.map(r => <option key={r.id} value={r.id}>{r.name} ({branchLabel(r.branches)})</option>)}
+            {status.recipients.map(r => <option key={r.id} value={r.id}>{r.name} ({branchLabel(r.branches)}{groupSupport ? ` · ${r.fleetGroupName || groupLabel(status, r.fleetGroupId)}` : ''})</option>)}
           </select>
         </label>
+        {!selectedList && groupSupport && (
+          <label className="email-inline">Grupo de frota
+            <select value={groupId ?? ''} onChange={e => setGroupId(e.target.value ? Number(e.target.value) : null)}>
+              <option value="">Toda a frota</option>
+              {status.fleetGroups!.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+            </select>
+          </label>
+        )}
         {!selectedList && (
           <div className="email-branches">
             <span>Filiais</span>
@@ -472,7 +533,7 @@ function PreviewTab({ status, busy, run, reload }: { status: EmailReportsStatus;
         {preview
           ? <iframe className="email-frame" title="Prévia do e-mail" srcDoc={preview.html} sandbox=""/>
           : <div className="queue-empty">{loading ? 'Montando a prévia...' : 'Não foi possível montar a prévia.'}</div>}
-        <p className="email-foot">Anexo: planilha .xlsx com as abas "Manifestos abertos" (inclui placas sem filial/terceiros), "Serviços por grupo" e "Veículos".</p>
+        <p className="email-foot">Anexo: planilha .xlsx com as abas "Manifestos abertos", "Serviços por grupo" e "Veículos". {effectiveGroup != null ? `Só placas do grupo ${groupLabel(status, effectiveGroup)}.` : 'Toda a frota: inclui placas sem filial/terceiros.'}</p>
       </section>
     </div>
   )

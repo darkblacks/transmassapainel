@@ -659,7 +659,11 @@ export default api
 // E-mails de manifestos abertos + baixa de manifestos de entrega
 // ---------------------------------------------------------------------------
 export type EmailBranch = 'RJ' | 'SP' | 'RB'
-export interface EmailRecipient { id: number; name: string; to: string; cc: string[]; branches: EmailBranch[]; enabled: boolean; updatedAt?: string }
+export interface EmailRecipient {
+  id: number; name: string; to: string; cc: string[]; branches: EmailBranch[]; enabled: boolean; updatedAt?: string
+  /** null = todas as placas. Backends antigos não mandam o campo. */
+  fleetGroupId?: number | null; fleetGroupName?: string | null
+}
 export interface EmailSendLog {
   id: number; kind: 'scheduled' | 'test'; recipient_id: number | null; slot_date: string | null; slot_time: string | null
   to_list: string[]; status: string; attempts: number; error: string | null; manifests: number | null
@@ -670,6 +674,8 @@ export interface EmailReportsStatus {
   settings: { enabled: boolean; times: string[]; windowDays: number; updatedBy: string | null; updatedAt: string }
   recipients: EmailRecipient[]
   branches: Array<{ code: EmailBranch; name: string }>
+  /** Ausente em backends sem suporte a grupo por lista. */
+  fleetGroups?: Array<{ id: number; name: string; isDefault?: boolean }>
   history: EmailSendLog[]
   tests: { today: number; limit: number }
 }
@@ -693,19 +699,22 @@ export interface ManifestClosure { manifest_id: number; manifest_number: string 
 export const getEmailReports = async () => (await api.get<EmailReportsStatus>('/api/email-reports')).data
 export const saveEmailSettings = async (data: Partial<{ enabled: boolean; times: string[]; windowDays: number }>) =>
   (await api.put<EmailReportsStatus>('/api/email-reports/settings', data)).data
-export const createEmailRecipient = async (data: Omit<EmailRecipient, 'id' | 'updatedAt'>) =>
+export const createEmailRecipient = async (data: Omit<EmailRecipient, 'id' | 'updatedAt' | 'fleetGroupName'>) =>
   (await api.post<EmailReportsStatus>('/api/email-reports/recipients', data)).data
-export const updateEmailRecipient = async (id: number, data: Partial<Omit<EmailRecipient, 'id' | 'updatedAt'>>) =>
+export const updateEmailRecipient = async (id: number, data: Partial<Omit<EmailRecipient, 'id' | 'updatedAt' | 'fleetGroupName'>>) =>
   (await api.put<EmailReportsStatus>(`/api/email-reports/recipients/${id}`, data)).data
 export const deleteEmailRecipient = async (id: number) =>
   (await api.delete<EmailReportsStatus>(`/api/email-reports/recipients/${id}`)).data
 export const checkEmailSmtp = async () => (await api.post('/api/email-reports/smtp-check')).data
-export const sendEmailTest = async (data: { to: string[]; recipientId?: number; branches?: string[] }) =>
+export const sendEmailTest = async (data: { to: string[]; recipientId?: number; branches?: string[]; fleetGroupId?: number | null }) =>
   (await api.post<{ ok: boolean; to: string[]; manifests: number; subject: string }>('/api/email-reports/test', data, { timeout: 120000 })).data
-export const getEmailPreview = async (branches: string[]) =>
-  (await api.get<{ subject: string; html: string }>('/api/email-reports/preview', { params: { branches: branches.join(',') }, timeout: 60000 })).data
-export const getOpenManifests = async (branches: string[], days?: number) =>
-  (await api.get<OpenManifestsResponse>('/api/email-reports/open-manifests', { params: { branches: branches.join(','), days: days ?? '' }, timeout: 60000 })).data
+export const getEmailPreview = async (branches: string[], fleetGroupId?: number | null) =>
+  (await api.get<{ subject: string; html: string }>('/api/email-reports/preview', { params: { branches: branches.join(','), fleetGroup: fleetGroupId ?? '' }, timeout: 60000 })).data
+export const getOpenManifests = async (branches: string[], days?: number, fleetGroupId?: number | 'total' | null) =>
+  (await api.get<OpenManifestsResponse>('/api/email-reports/open-manifests', {
+    params: { branches: branches.join(','), days: days ?? '', fleetGroup: fleetGroupId === 'total' || fleetGroupId == null ? '' : fleetGroupId },
+    timeout: 60000
+  })).data
 export const getManifestClosures = async () => (await api.get<{ items: ManifestClosure[] }>('/api/manifest-closures')).data.items
 export const closeManifest = async (id: number, note?: string) => (await api.post(`/api/manifest-closures/${id}`, { note: note || undefined })).data
 export const reopenManifest = async (id: number) => (await api.delete(`/api/manifest-closures/${id}`)).data
