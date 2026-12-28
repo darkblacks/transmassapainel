@@ -142,7 +142,9 @@ function ManifestsTab({ defaultDays, onError, onNotice }: { defaultDays: number;
   const [branch, setBranch] = useState<'ALL' | EmailBranch | 'SEM'>(() => (localStorage.getItem('manifests.branch') as 'ALL' | EmailBranch | 'SEM') || 'ALL')
   useEffect(() => { localStorage.setItem('manifests.branch', branch) }, [branch])
   const [days, setDays] = useState(defaultDays)
-  const [onlyDeliveries, setOnlyDeliveries] = useState(false)
+  // Padrão: só os que podem ter baixa (Distribuição/Lotação). Desmarcar mostra todos.
+  const [onlyDeliveries, setOnlyDeliveries] = useState(() => localStorage.getItem('manifests.onlyDeliveries') !== '0')
+  useEffect(() => { localStorage.setItem('manifests.onlyDeliveries', onlyDeliveries ? '1' : '0') }, [onlyDeliveries])
   const [onlyOlder, setOnlyOlder] = useState(false)
   const [query, setQuery] = useState('')
   const [data, setData] = useState<OpenManifestsResponse | null>(null)
@@ -300,6 +302,7 @@ function ManifestsTab({ defaultDays, onError, onNotice }: { defaultDays: number;
           onDone={async m => {
             onNotice(`Baixa registrada no manifesto ${m.numero} (${m.plate}). Ele sai do painel e dos próximos e-mails.`)
             setConfirm(null)
+            setData(prev => prev ? { ...prev, manifests: prev.manifests.filter(x => x.id !== m.id) } : prev)
             await load()
           }}
         />

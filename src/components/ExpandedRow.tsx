@@ -5,6 +5,8 @@ import type { MaintenanceDetail, ManifestDetail, ManifestSummary, Vehicle } from
 
 interface Props {
   vehicle: Vehicle
+  /** Recarrega o painel logo após uma baixa. */
+  onChanged?: () => void
 }
 function money(value: unknown): string {
   if (value === null || value === undefined || value === '') return '—'
@@ -67,7 +69,7 @@ function serviceState(manifest: ManifestSummary): 'TRANSIT' | 'COMMITTED' {
 function serviceStateText(manifest: ManifestSummary): string {
   return serviceState(manifest) === 'TRANSIT' ? 'Em trânsito' : 'Contratado'
 }
-export default function ExpandedRow({ vehicle }: Props) {
+export default function ExpandedRow({ vehicle, onChanged }: Props) {
   const [maintenance, setMaintenance] = useState<MaintenanceDetail | null>(null)
   const [maintenanceError, setMaintenanceError] = useState('')
   const [openManifestId, setOpenManifestId] = useState<number | null>(null)
@@ -84,7 +86,8 @@ export default function ExpandedRow({ vehicle }: Props) {
     setClosingId(id)
     try {
       await closeManifest(id, note.trim())
-      setClosed(prev => ({ ...prev, [id]: 'Baixa registrada. Some do painel na próxima atualização.' }))
+      setClosed(prev => ({ ...prev, [id]: 'Baixa registrada. Atualizando o painel...' }))
+      onChanged?.()
     } catch (err: any) {
       setClosed(prev => ({ ...prev, [id]: err?.response?.data?.message || err?.message || 'Não foi possível dar baixa.' }))
     } finally { setClosingId(null) }
@@ -99,7 +102,8 @@ export default function ExpandedRow({ vehicle }: Props) {
     setOsClosing(true)
     try {
       await closeServiceOrder(osId, note.trim())
-      setOsClosureMessage('Baixa registrada. Sai da manutenção na próxima atualização.')
+      setOsClosureMessage('Baixa registrada. Atualizando o painel...')
+      onChanged?.()
     } catch (err: any) {
       setOsClosureMessage(err?.response?.data?.message || err?.message || 'Não foi possível dar baixa na OS.')
     } finally { setOsClosing(false) }
