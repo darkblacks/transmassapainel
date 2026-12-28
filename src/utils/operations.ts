@@ -9,7 +9,8 @@ type OperationSource = {
 export const DISTRIBUTION_SERVICE = 'Distribuição/Lotação'
 export const TRANSFER_SERVICE = 'Transferência'
 export const COLLECTION_SERVICE = 'Coleta'
-export const OTHER_SERVICE = 'Sem serviço'
+// Sem manifesto ativo (veículo disponível): não há serviço para mostrar.
+export const OTHER_SERVICE = '—'
 export type OperationKind = 'DISTRIBUTION' | 'TRANSFER' | 'COLLECTION' | 'OTHER'
 
 function amount(value: number | string | null | undefined): number {
