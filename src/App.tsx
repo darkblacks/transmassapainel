@@ -168,6 +168,27 @@ function serviceKindText(vehicle: Vehicle, _mapping?: FleetMappingMember): 'DIST
   return 'OTHER'
 }
 
+// Ordem visual da tabela: disponível em cima, depois coleta, distribuição e transferência.
+const PANEL_SECTIONS = [
+  { key: 'AVAILABLE', label: 'Disponíveis' },
+  { key: 'COLLECTION', label: 'Coleta' },
+  { key: 'DISTRIBUTION', label: 'Distribuição/Lotação' },
+  { key: 'TRANSFER', label: 'Transferência' },
+  { key: 'MAINTENANCE', label: 'Manutenção' },
+  { key: 'OTHER', label: 'Outros' }
+] as const
+type PanelSectionKey = typeof PANEL_SECTIONS[number]['key']
+
+function panelSection(vehicle: Vehicle): PanelSectionKey {
+  if (vehicle.operationalStatus === 'MAINTENANCE') return 'MAINTENANCE'
+  if (vehicle.operationalStatus === 'AVAILABLE') return 'AVAILABLE'
+  return serviceKindText(vehicle)
+}
+
+function panelSectionIndex(vehicle: Vehicle): number {
+  return PANEL_SECTIONS.findIndex(section => section.key === panelSection(vehicle))
+}
+
 function branchIconSrc(code: BranchCode): string {
   return `/filial-${code.toLowerCase()}.png`
 }
@@ -634,7 +655,7 @@ function Panel({
     [refrigeratedTrailers]
   )
 
-  const effectiveVehicles = useMemo<Vehicle[]>(() => {
+  const allVehicles = useMemo<Vehicle[]>(() => {
     if (mappingGroupId === 'total') return data?.vehicles || []
 
     return mappingMembers.map(mapping => {
@@ -659,6 +680,12 @@ function Panel({
       } as Vehicle
     })
   }, [data, mappingGroupId, mappingMembers, operationalByPlate])
+
+  // Terceiro só aparece quando está operando: disponível é só frota própria.
+  const effectiveVehicles = useMemo<Vehicle[]>(() => allVehicles.filter(vehicle =>
+    vehicle.operationalStatus !== 'AVAILABLE' ||
+    effectiveOwnership(vehicle, mappingByPlate.get(cleanVehiclePlate(vehicle.plate))) !== 'THIRD_PARTY'
+  ), [allVehicles, mappingByPlate])
 
   const types = useMemo(() => {
     const set = new Set(effectiveVehicles.map(v => vehicleTypeText(v, mappingByPlate.get(cleanVehiclePlate(v.plate)))))
@@ -733,9 +760,16 @@ function Panel({
 
   // A tabela recebe também o foco do status selecionado.
   const rows = useMemo(() => {
-    if (!status) return kpiRows
-    return kpiRows.filter(vehicle => vehicle.operationalStatus === status)
+    const filtered = status ? kpiRows.filter(vehicle => vehicle.operationalStatus === status) : kpiRows
+    // sort é estável: dentro de cada seção a ordem original é mantida.
+    return [...filtered].sort((a, b) => panelSectionIndex(a) - panelSectionIndex(b))
   }, [kpiRows, status])
+
+  const sectionCounts = useMemo(() => {
+    const counts = new Map<PanelSectionKey, number>()
+    for (const vehicle of rows) counts.set(panelSection(vehicle), (counts.get(panelSection(vehicle)) || 0) + 1)
+    return counts
+  }, [rows])
 
   // KPIs e subdivisões calculados NO FRONT sobre o universo filtrado.
   // Portanto qualquer alteração em Tipo / Próprio-Terceiro / Serviço / Busca
@@ -997,12 +1031,21 @@ function Panel({
         </div>
 
         <AnimatePresence mode="popLayout">
-        {pageRows.map(vehicle => {
+        {pageRows.flatMap((vehicle, index) => {
           const isOpen = openPlate === vehicle.plate
           const manifest = vehicle.manifest
           const maintenance = vehicle.maintenance
+          const section = panelSection(vehicle)
+          const sectionStarts = index === 0 || panelSection(pageRows[index - 1]) !== section
+          const sectionInfo = PANEL_SECTIONS.find(item => item.key === section)
 
-          return (
+          return [
+            ...(sectionStarts ? [
+              <motion.div layout key={`section-${section}`} className={`fleet-section-title section-${section.toLowerCase()}`}>
+                <strong>{sectionInfo?.label}</strong>
+                <span>{sectionCounts.get(section) || 0} veículo(s)</span>
+              </motion.div>
+            ] : []),
             <motion.div
               layout
               className="vehicle-block"
@@ -1093,7 +1136,7 @@ function Panel({
                 )}
               </AnimatePresence>
             </motion.div>
-          )
+          ]
         })}
         </AnimatePresence>
       </section>
