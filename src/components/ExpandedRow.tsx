@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, FileText, Wrench } from 'lucide-react'
-import { closeManifest, getMaintenanceDetail, getManifestDetail } from '../services/api'
+import { closeManifest, closeServiceOrder, getMaintenanceDetail, getManifestDetail } from '../services/api'
 import type { MaintenanceDetail, ManifestDetail, ManifestSummary, Vehicle } from '../types'
 
 interface Props {
@@ -89,6 +89,21 @@ export default function ExpandedRow({ vehicle }: Props) {
       setClosed(prev => ({ ...prev, [id]: err?.response?.data?.message || err?.message || 'Não foi possível dar baixa.' }))
     } finally { setClosingId(null) }
   }
+
+  const [osClosing, setOsClosing] = useState(false)
+  const [osClosureMessage, setOsClosureMessage] = useState('')
+
+  async function giveOsClosure(osId: number, osNumber: string) {
+    const note = window.prompt(`Dar baixa na OS #${osNumber}?\nO veículo sai da manutenção no painel. O ESL não é alterado.\n\nObservação (opcional):`, '')
+    if (note === null) return
+    setOsClosing(true)
+    try {
+      await closeServiceOrder(osId, note.trim())
+      setOsClosureMessage('Baixa registrada. Sai da manutenção na próxima atualização.')
+    } catch (err: any) {
+      setOsClosureMessage(err?.response?.data?.message || err?.message || 'Não foi possível dar baixa na OS.')
+    } finally { setOsClosing(false) }
+  }
   const services = useMemo<ManifestSummary[]>(() => {
     if (vehicle.activeManifests?.length) return vehicle.activeManifests
     return vehicle.manifest ? [vehicle.manifest] : []
@@ -101,6 +116,7 @@ export default function ExpandedRow({ vehicle }: Props) {
     setOpenManifestId(null)
     setDetails({})
     setManifestError({})
+    setOsClosureMessage('')
     if (vehicle.operationalStatus === 'MAINTENANCE') {
       getMaintenanceDetail(vehicle.plate)
         .then(data => alive && setMaintenance(data))
@@ -125,7 +141,8 @@ export default function ExpandedRow({ vehicle }: Props) {
 
     return () => { alive = false }
   }, [services])
-  const currentMaintenance = maintenance?.active || maintenance || vehicle.maintenance
+  // A OS do overview é a mesma mostrada na linha da placa; o detalhe é só fallback.
+  const currentMaintenance = vehicle.maintenance || maintenance?.active || maintenance
 
   const maintenanceLocation = normalizedStatus(currentMaintenance?.location)
   const maintenanceLaborTotal = currentMaintenance?.laborTotal
@@ -148,6 +165,8 @@ export default function ExpandedRow({ vehicle }: Props) {
   const maintenanceOs =
     currentMaintenance?.serviceOrderNumber ??
     currentMaintenance?.serviceOrderId
+
+  const maintenanceOsId = Number(currentMaintenance?.serviceOrderId ?? currentMaintenance?.id)
 
   async function toggleManifest(manifest: ManifestSummary) {
     const id = Number(manifest.id)
@@ -196,7 +215,23 @@ export default function ExpandedRow({ vehicle }: Props) {
           {!currentMaintenance && !maintenanceError && <div className="expand-loading">Carregando manutenção...</div>}
           {currentMaintenance && (
             <div className="maintenance-expand">
-              <div className="maint-cost"><span>OS</span><strong>#{maintenanceOs || '—'}</strong></div>
+              <div className="maint-cost">
+                <span>OS</span>
+                <div className="maint-os-line">
+                  <strong>#{maintenanceOs || '—'}</strong>
+                  {Number.isFinite(maintenanceOsId) && maintenanceOsId > 0 && !osClosureMessage && (
+                    <button
+                      className="maint-os-close"
+                      title="Dar baixa na OS no painel"
+                      disabled={osClosing}
+                      onClick={() => void giveOsClosure(maintenanceOsId, String(maintenanceOs || maintenanceOsId))}
+                    >
+                      <CheckCircle2 size={12}/> {osClosing ? 'Salvando...' : 'Dar baixa'}
+                    </button>
+                  )}
+                </div>
+                {osClosureMessage && <small className="maint-os-msg">{osClosureMessage}</small>}
+              </div>
               <div className="maint-cost"><span>Peças</span><strong>{money(maintenanceParts)}</strong></div>
               <div className="maint-cost"><span>M.O. própria</span><strong>{money(maintenanceLaborOwn)}</strong></div>
               <div className="maint-cost"><span>M.O. terceiros</span><strong>{money(maintenanceLaborThird)}</strong></div>

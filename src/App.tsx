@@ -126,8 +126,13 @@ function effectiveThirdPartyName(vehicle: Vehicle, mapping?: FleetMappingMember)
   return mapping?.third_party_name || mapping?.owner_code || vehicle.thirdPartyName || ''
 }
 
+// Número da OS no ESL (sequence_code). O id é interno e só entra se o número faltar.
+function osNumber(maintenance?: { serviceOrderNumber?: string | number; serviceOrderId?: string | number } | null): string {
+  return String(maintenance?.serviceOrderNumber || maintenance?.serviceOrderId || '')
+}
+
 function driverText(vehicle: Vehicle, mapping?: FleetMappingMember): string {
-  if (vehicle.operationalStatus === 'MAINTENANCE') return `OS ${vehicle.maintenance?.serviceOrderId || '—'}`
+  if (vehicle.operationalStatus === 'MAINTENANCE') return `OS ${osNumber(vehicle.maintenance) || '—'}`
   // Em operação, o manifesto é a verdade imutável. Override manual nunca substitui.
   if (vehicle.operationalStatus === 'COMMITTED' || vehicle.operationalStatus === 'IN_TRANSIT') {
     return vehicle.manifest?.motorista || '—'
@@ -720,6 +725,7 @@ function Panel({
         mapping?.notes,
         vehicle.manifest?.transferDestination,
         ...(vehicle.manifest?.trailers || []),
+        vehicle.maintenance?.serviceOrderNumber,
         vehicle.maintenance?.serviceOrderId
       ].some(value => String(value || '').toLowerCase().includes(q))
     })
@@ -1030,7 +1036,7 @@ function Panel({
 
                 <span>
                   {vehicle.operationalStatus === 'MAINTENANCE'
-                    ? `OS ${maintenance?.serviceOrderId || '—'}`
+                    ? `OS ${osNumber(maintenance) || '—'}`
                     : driverText(vehicle, mappingByPlate.get(String(vehicle.plate || '').toUpperCase().replace(/[^A-Z0-9]/g, '')))}
                 </span>
 
@@ -1138,7 +1144,7 @@ function Panel({
                     )}
                     <strong>{vehicle.plate}</strong>
                     <span>{vehicleTypeText(vehicle, mapping)}</span>
-                    <strong>{vehicle.maintenance?.serviceOrderId ? `#${vehicle.maintenance.serviceOrderId}` : (parent ? 'ATRELADO' : '—')}</strong>
+                    <strong>{osNumber(vehicle.maintenance) ? `#${osNumber(vehicle.maintenance)}` : (parent ? 'ATRELADO' : '—')}</strong>
                     <span>{vehicle.maintenance?.type || (parent ? `Placa mãe ${parent.plate}` : '—')}</span>
                     <span>{vehicle.maintenance?.branch || (parent ? serviceText(parent, mappingByPlate.get(cleanVehiclePlate(parent.plate))) : '—')}</span>
                     <span>{vehicle.maintenance?.openedAt ? shortDate(vehicle.maintenance.openedAt) : (parent ? parent.manifest?.numero ? `Manifesto #${parent.manifest.numero}` : 'Operação ativa' : '—')}</span>

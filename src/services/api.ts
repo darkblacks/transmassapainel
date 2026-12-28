@@ -718,3 +718,7 @@ export const getOpenManifests = async (branches: string[], days?: number, fleetG
 export const getManifestClosures = async () => (await api.get<{ items: ManifestClosure[] }>('/api/manifest-closures')).data.items
 export const closeManifest = async (id: number, note?: string) => (await api.post(`/api/manifest-closures/${id}`, { note: note || undefined })).data
 export const reopenManifest = async (id: number) => (await api.delete(`/api/manifest-closures/${id}`)).data
+
+// Baixa de OS só no painel: a OS sai da manutenção. O ESL não é alterado.
+export const closeServiceOrder = async (id: number, note?: string) => (await api.post(`/api/os-closures/${id}`, { note: note || undefined })).data
+export const reopenServiceOrder = async (id: number) => (await api.delete(`/api/os-closures/${id}`)).data
