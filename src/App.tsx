@@ -1088,7 +1088,7 @@ function Panel({
                     transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
                     style={{ overflow: 'hidden' }}
                   >
-                    <ExpandedRow vehicle={vehicle}/>
+                    <ExpandedRow vehicle={vehicle} onChanged={() => load(true)}/>
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -1149,7 +1149,7 @@ function Panel({
                     <span>{vehicle.maintenance?.branch || (parent ? serviceText(parent, mappingByPlate.get(cleanVehiclePlate(parent.plate))) : '—')}</span>
                     <span>{vehicle.maintenance?.openedAt ? shortDate(vehicle.maintenance.openedAt) : (parent ? parent.manifest?.numero ? `Manifesto #${parent.manifest.numero}` : 'Operação ativa' : '—')}</span>
                   </div>
-                  {isOpen && <div className="trailer-maintenance-expanded"><ExpandedRow vehicle={vehicle}/></div>}
+                  {isOpen && <div className="trailer-maintenance-expanded"><ExpandedRow vehicle={vehicle} onChanged={() => load(true)}/></div>}
                 </div>
               )
             })}
